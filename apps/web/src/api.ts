@@ -30,7 +30,7 @@ export type CompareRow = {
   topic_id: string
   topic_slug: string
   topic_label: string
-  cells: Record<string, CompareCell>
+  cells: Record<string, CompareCell[]>
 }
 
 export type Comparison = {
@@ -85,4 +85,3 @@ export const api = {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   }),
 }
-

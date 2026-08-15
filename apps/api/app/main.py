@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -36,6 +37,10 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["*"],
 )
+
+web_dist = Path("apps/web/dist")
+if web_dist.exists():
+    app.mount("/assets", StaticFiles(directory=web_dist / "assets"), name="web-assets")
 
 Db = Annotated[Session, Depends(get_db)]
 
@@ -133,7 +138,7 @@ def compare(
             "faithful": item.faithful_summary,
             "original": item.source_excerpt,
         }[layer]
-        row["cells"][candidate_id] = {
+        row["cells"].setdefault(candidate_id, []).append({
             "commitment_id": item.id,
             "text": text,
             "plain_language": item.plain_language,
@@ -143,10 +148,10 @@ def compare(
             "page_end": item.source_page_end,
             "specificity": item.specificity,
             "plan_id": item.plan_id,
-        }
+        })
     rows = list(topic_rows.values())
     if differences_only:
-        rows = [row for row in rows if len(set(row["cells"].keys())) != len(unique_ids)]
+        rows = [row for row in rows if len(row["cells"]) != len(unique_ids)]
     return {
         "area": area,
         "layer": layer,
@@ -284,3 +289,12 @@ def review_commitment(
     )
     db.commit()
     return {"id": item.id, "editorial_state": item.editorial_state}
+
+
+if web_dist.exists():
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def web_application(full_path: str) -> FileResponse:
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Rota não encontrada")
+        return FileResponse(web_dist / "index.html", media_type="text/html")

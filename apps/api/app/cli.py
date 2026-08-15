@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 
 import typer
 from alembic.config import Config
@@ -11,6 +12,7 @@ from alembic import command
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import AuditEvent, Candidate, Commitment, GovernmentPlan, Review
+from app.providers.gemini import PROMPT_VERSION
 from app.providers.registry import get_provider
 from app.schemas import ExtractionRequest
 from app.services.extraction import citation_is_valid, page_texts
@@ -20,12 +22,23 @@ from app.services.pipeline import (
 from app.services.pipeline import (
     preview_plan_extraction,
     process_pending,
+    publish_extraction_version,
     repair_invalid_citations,
     stats,
 )
 from app.services.tse import sync_tse as sync_tse_service
 
 cli = typer.Typer(no_args_is_help=True)
+
+
+def extraction_progress(candidate: str) -> Callable[[int, int, int, int, int], None]:
+    def report(completed: int, total: int, start: int, end: int, count: int) -> None:
+        typer.echo(
+            f"[{candidate}] lote {completed}/{total} · páginas {start}-{end} · {count} itens",
+            err=True,
+        )
+
+    return report
 
 
 def ensure_database() -> None:
@@ -70,8 +83,52 @@ def preview_plan(candidate: str = typer.Option(default="LULA", help="Nome de urn
         )
         if plan is None:
             raise typer.BadParameter(f"Plano atual não encontrado para: {candidate}")
-        result = asyncio.run(preview_plan_extraction(session, get_settings(), plan))
+        result = asyncio.run(
+            preview_plan_extraction(
+                session,
+                get_settings(),
+                plan,
+                progress=extraction_progress(selected.ballot_name),
+            )
+        )
     typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@cli.command("preview-all")
+def preview_all() -> None:
+    """Gera prévias retomáveis para todos os planos atuais."""
+    ensure_database()
+    results: list[dict[str, object]] = []
+    failures: list[dict[str, str]] = []
+    with SessionLocal() as session:
+        plans = list(
+            session.scalars(
+                select(GovernmentPlan)
+                .join(Candidate)
+                .where(GovernmentPlan.current.is_(True))
+                .order_by(Candidate.ballot_number)
+            )
+        )
+        for plan in plans:
+            candidate = session.get(Candidate, plan.candidate_id)
+            if candidate is None:
+                continue
+            typer.echo(f"Iniciando {candidate.ballot_name}", err=True)
+            try:
+                result = asyncio.run(
+                    preview_plan_extraction(
+                        session,
+                        get_settings(),
+                        plan,
+                        progress=extraction_progress(candidate.ballot_name),
+                    )
+                )
+                results.append(result)
+            except Exception as exc:
+                failures.append({"candidate": candidate.ballot_name, "error": str(exc)[:500]})
+    typer.echo(json.dumps({"results": results, "failures": failures}, ensure_ascii=False))
+    if failures:
+        raise typer.Exit(code=1)
 
 
 @cli.command("approve-valid")
@@ -155,12 +212,52 @@ def repair_citations() -> None:
 
 
 @cli.command("align-topics")
-def align_topics_command(area: str | None = None) -> None:
+def align_topics_command(area: str | None = None, version: str | None = None) -> None:
     """Agrupa propostas equivalentes em temas canônicos por área."""
     ensure_database()
     with SessionLocal() as session:
-        result = asyncio.run(align_topics_service(session, get_settings(), only_area=area))
+        result = asyncio.run(
+            align_topics_service(
+                session,
+                get_settings(),
+                only_area=area,
+                extraction_version=version,
+            )
+        )
     typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@cli.command("release-extraction")
+def release_extraction(version: str = PROMPT_VERSION) -> None:
+    """Alinha e publica atomicamente uma geração completa de compromissos."""
+    ensure_database()
+    with SessionLocal() as session:
+        alignment = asyncio.run(
+            align_topics_service(
+                session,
+                get_settings(),
+                extraction_version=version,
+            )
+        )
+        if alignment["failures"]:
+            typer.echo(json.dumps({"alignment": alignment}, ensure_ascii=False))
+            raise typer.Exit(code=1)
+        publication = publish_extraction_version(session, version)
+    typer.echo(
+        json.dumps(
+            {"version": version, "alignment": alignment, "publication": publication},
+            ensure_ascii=False,
+        )
+    )
+
+
+@cli.command("publish-extraction")
+def publish_extraction(version: str = PROMPT_VERSION) -> None:
+    """Publica uma geração já alinhada, preservando todas as travas atômicas."""
+    ensure_database()
+    with SessionLocal() as session:
+        publication = publish_extraction_version(session, version)
+    typer.echo(json.dumps({"version": version, "publication": publication}, ensure_ascii=False))
 
 
 @cli.command("stats")

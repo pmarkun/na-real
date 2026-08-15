@@ -19,6 +19,15 @@ parse-plans *ARGS:
 preview-plan *ARGS:
     uv run --project apps/api na-real preview-plan {{ARGS}}
 
+preview-all:
+    uv run --project apps/api na-real preview-all
+
+release-extraction *ARGS:
+    uv run --project apps/api na-real release-extraction {{ARGS}}
+
+publish-extraction *ARGS:
+    uv run --project apps/api na-real publish-extraction {{ARGS}}
+
 approve-valid:
     uv run --project apps/api na-real approve-valid
 

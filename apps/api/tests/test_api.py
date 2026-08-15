@@ -72,6 +72,19 @@ def client() -> Generator[TestClient, None, None]:
                 citation_valid=False,
                 editorial_state="draft",
             ),
+            Commitment(
+                id="approved-2",
+                plan_id="plan-1",
+                topic_id=topic.id,
+                plain_language="Segunda proposta pública no mesmo tema.",
+                faithful_summary="Segundo resumo público no mesmo tema.",
+                source_excerpt="Segundo trecho público aprovado.",
+                source_page_start=4,
+                source_page_end=4,
+                specificity="detailed",
+                citation_valid=True,
+                editorial_state="approved",
+            ),
         ])
         db.commit()
 
@@ -98,6 +111,7 @@ def test_public_compare_hides_unapproved_content_and_keeps_missing_cell(client: 
     assert response.status_code == 200
     row = response.json()["rows"][0]
     assert set(row["cells"]) == {"candidate-1"}
+    assert len(row["cells"]["candidate-1"]) == 2
     assert "Conteúdo que não pode ser público" not in response.text
 
 

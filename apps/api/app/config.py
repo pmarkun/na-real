@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     request_timeout_seconds: float = Field(default=300.0, ge=5.0, le=600.0)
     extraction_pages_per_batch: int = Field(default=6, ge=1, le=12)
     extraction_context_pages: int = Field(default=1, ge=0, le=2)
+    extraction_concurrency: int = Field(default=2, ge=1, le=4)
 
     @field_validator("admin_password", "session_secret", mode="before")
     @classmethod

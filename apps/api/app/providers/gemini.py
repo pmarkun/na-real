@@ -15,14 +15,22 @@ from app.schemas import (
     ExtractionResult,
     TopicAlignmentBatch,
     TopicAlignmentRequest,
+    TopicCatalog,
+    TopicCatalogRequest,
 )
 from app.taxonomy import AREAS
 
-PROMPT_VERSION = "2026-08-15.v2-exhaustive"
+PROMPT_VERSION = "2026-08-15.v9-single-action"
 
 
 def response_schema() -> dict[str, object]:
     string_array = {"type": "array", "items": {"type": "string"}}
+    single_action_array = {
+        "type": "array",
+        "items": {"type": "string"},
+        "minItems": 1,
+        "maxItems": 1,
+    }
     return {
         "type": "object",
         "properties": {
@@ -41,9 +49,14 @@ def response_schema() -> dict[str, object]:
                         "source_page_end": {"type": "integer"},
                         "specificity": {
                             "type": "string",
-                            "enum": ["detailed"],
+                            "enum": ["detailed", "general_mention", "principle"],
                         },
-                        "explicit_actions": string_array,
+                        "temporal_basis": {
+                            "type": "string",
+                            "enum": ["future", "ongoing", "past_only", "unclear"],
+                        },
+                        "temporal_signal": {"type": "string"},
+                        "explicit_actions": single_action_array,
                         "explicit_targets": string_array,
                         "explicit_deadlines": string_array,
                         "explicit_costs": string_array,
@@ -59,6 +72,8 @@ def response_schema() -> dict[str, object]:
                         "source_page_start",
                         "source_page_end",
                         "specificity",
+                        "temporal_basis",
+                        "temporal_signal",
                         "explicit_actions",
                         "explicit_targets",
                         "explicit_deadlines",
@@ -91,23 +106,44 @@ Uma página pode conter zero, um ou muitos compromissos. Não limite itens por p
 Regras inegociáveis:
 1. Não opine, não avalie viabilidade e não compare com outras candidaturas.
 2. Não invente metas, prazos, custos, beneficiários ou mecanismos.
-3. "plain_language" deve explicar em português claro, em até duas frases,
-preservando agente, ação, objeto, condição, intensidade e prazo.
-4. "faithful_summary" deve ser uma paráfrase curta e fiel.
+3. "plain_language" deve explicar somente a ação atômica deste item em português claro,
+em uma frase, preservando agente, ação, objeto, condição, intensidade e prazo.
+Não repita ações irmãs que estejam no mesmo trecho-fonte.
+4. "faithful_summary" deve ser uma paráfrase curta e fiel somente desta ação atômica.
 5. "source_excerpt" deve ser copiado literalmente do texto fornecido,
 sem reticências adicionadas, ter no máximo duas frases ou 600 caracteres
 e ficar nas páginas indicadas.
 6. Use o número exibido em [PÁGINA N].
 7. Use slug snake_case curto em "suggested_topic" e um rótulo humano em "topic_label".
-8. Inclua somente itens "detailed": deve existir ação proposta, instrumento,
-meta, obrigação, criação, ampliação, redução, regulamentação, revogação,
-investimento ou alocação objetiva. Diagnóstico, crítica, histórico, conquista passada,
-valor abstrato ou intenção sem ação verificável não são compromissos deste lote.
+8. Classifique "specificity" com rigor. Use "detailed" somente quando houver uma ação
+operacional identificável e um objeto concreto, como instrumento, programa nomeado, regra,
+serviço, obra, público beneficiário, meta, prazo, orçamento ou mecanismo de execução.
+Use "general_mention" para direções amplas sem mecanismo (por exemplo: fortalecer a economia,
+reafirmar a soberania, melhorar serviços ou reduzir desigualdades sem dizer como) e
+"principle" para valores, diagnósticos e declarações de princípio. Inclua as formulações
+encontradas para que a classificação seja auditável; somente "detailed" será publicada.
+São "detailed", por exemplo: regular uma plataforma ou setor; criar, manter ou ampliar um
+programa, serviço, conselho, fundo ou infraestrutura; investir em um objeto identificado;
+alterar imposto, regra ou orçamento; executar obra; atender um público definido. Não exija
+número, custo ou prazo quando a ação e o objeto já forem concretos e verificáveis.
+Classifique "temporal_basis" como "future" quando o plano promete uma ação futura,
+"ongoing" apenas quando promete explicitamente manter, continuar ou ampliar uma ação,
+"past_only" quando o trecho apenas relata algo já realizado e "unclear" quando não for
+possível distinguir. Retorne somente itens "future" ou "ongoing". Uma realização passada
+usada como contexto não vira compromisso por si só, mesmo que seja concreta ou verificável.
+"temporal_signal" deve copiar literalmente o menor fragmento do "source_excerpt" que
+demonstra promessa futura (por exemplo, "será criado") ou continuidade explicitamente
+prometida (por exemplo, "terá continuidade", "continuará", "será ampliado"). Expressões
+como "vem fazendo", "está em execução" ou "foi criado" não prometem continuidade sozinhas.
 9. Listas explícitas só podem repetir informação presente no trecho; use [] quando ausente.
+"explicit_actions" é a exceção: deve conter exatamente uma ação, correspondente somente
+a este item. Se houver outras ações independentes, crie outros objetos na lista.
 10. Cada item deve ser atômico. Se uma frase ou parágrafo prometer três ações independentes,
-retorne três itens, cada um com a menor citação contínua que o sustente.
+retorne três itens, cada um com a menor citação contínua que o sustente. A citação pode
+ser compartilhada, mas "plain_language", "faithful_summary" e "explicit_actions" devem
+conter apenas a ação correspondente ao item.
 11. Não duplique a mesma ação porque ela aparece como contexto em outra página.
-12. Se não houver compromisso concreto nas páginas focais, retorne {{"commitments": []}}.
+12. Se não houver formulação de ação nas páginas focais, retorne {{"commitments": []}}.
 
 PLANO POR PÁGINA:
 {request.pages_text}
@@ -197,15 +233,21 @@ a explicação, marque supported=false e use source_excerpt vazio. Preserve o ID
         return CitationRepairBatch.model_validate(data)
 
     async def align_topics(self, request: TopicAlignmentRequest) -> TopicAlignmentBatch:
+        catalog = "\n".join(
+            f"- {topic.slug}: {topic.label}" for topic in request.canonical_topics
+        )
         items = "\n".join(
             f"- ID={item.commitment_id} | TEMA={item.current_label} | TEXTO={item.plain_language}"
             for item in request.items
         )
         prompt = f"""Você é editor de uma ferramenta neutra de comparação política.
-Agrupe as propostas abaixo da área {request.area} em no máximo 6 temas canônicos.
-Propostas sobre o mesmo objeto de política pública devem receber exatamente o mesmo slug
-e rótulo, mesmo que discordem na solução. Não agrupe assuntos diferentes e não julgue mérito.
-Use slug snake_case curto e rótulo claro em português. Retorne cada ID exatamente uma vez.
+Associe cada proposta da área {request.area} a exatamente um tema do catálogo abaixo.
+Propostas sobre o mesmo objeto de política pública devem receber o mesmo tema, mesmo que
+discordem na solução. Não crie temas, não altere slugs, não julgue mérito e retorne cada ID
+exatamente uma vez.
+
+CATÁLOGO:
+{catalog}
 
 {items}
 """
@@ -218,7 +260,10 @@ Use slug snake_case curto e rótulo claro em português. Retorne cada ID exatame
                         "type": "object",
                         "properties": {
                             "commitment_id": {"type": "string"},
-                            "canonical_slug": {"type": "string"},
+                            "canonical_slug": {
+                                "type": "string",
+                                "enum": [topic.slug for topic in request.canonical_topics],
+                            },
                             "canonical_label": {"type": "string"},
                         },
                         "required": [
@@ -233,6 +278,41 @@ Use slug snake_case curto e rótulo claro em português. Retorne cada ID exatame
         }
         data = await self._generate_json(prompt, schema, max_output_tokens=16384)
         return TopicAlignmentBatch.model_validate(data)
+
+    async def build_topic_catalog(self, request: TopicCatalogRequest) -> TopicCatalog:
+        items = "\n".join(
+            f"- TEMA={item.current_label} | TEXTO={item.plain_language}"
+            for item in request.items
+        )
+        prompt = f"""Você é editor de uma ferramenta neutra de comparação política.
+Crie um catálogo de até 24 temas claros para cobrir TODAS as propostas da área
+{request.area}. Temas devem representar objetos de política pública, não posições a favor
+ou contra, para permitir comparação entre candidaturas. Não misture assuntos sem relação.
+Use slugs snake_case curtos e rótulos claros em português.
+
+{items}
+"""
+        schema: dict[str, object] = {
+            "type": "object",
+            "properties": {
+                "topics": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 24,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "slug": {"type": "string"},
+                            "label": {"type": "string"},
+                        },
+                        "required": ["slug", "label"],
+                    },
+                }
+            },
+            "required": ["topics"],
+        }
+        data = await self._generate_json(prompt, schema, max_output_tokens=4096)
+        return TopicCatalog.model_validate(data)
 
     async def _generate_json(
         self,

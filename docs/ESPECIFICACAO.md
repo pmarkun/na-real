@@ -60,6 +60,7 @@ Temas são registros editoriais reutilizáveis dentro de uma área, por exemplo 
   "source_page_start": 24,
   "source_page_end": 24,
   "specificity": "detailed",
+  "temporal_basis": "future",
   "explicit_actions": ["ampliar atendimento"],
   "explicit_targets": [],
   "explicit_deadlines": [],
@@ -71,6 +72,13 @@ Temas são registros editoriais reutilizáveis dentro de uma área, por exemplo 
 Regras obrigatórias:
 
 - `specificity`: `detailed`, `general_mention` ou `principle`.
+- `temporal_basis`: `future`, `ongoing`, `past_only` ou `unclear`.
+- `temporal_signal` copia literalmente a expressão que torna a formulação futura ou promete
+  continuidade; o pipeline valida esse sinal contra o trecho-fonte.
+- `explicit_actions` contém exatamente uma ação. Ações independentes no mesmo parágrafo
+  geram objetos separados, que podem compartilhar a mesma citação.
+- A publicação aceita apenas `detailed` com base `future` ou `ongoing`; conquistas passadas,
+  valores e diretrizes sem mecanismo continuam auditáveis na resposta bruta, mas são descartados.
 - Listas de metas, prazos e custos contêm apenas informação explícita no trecho.
 - `source_excerpt` deve existir literalmente no texto normalizado das páginas indicadas.
 - `plain_language` mantém agente, ação, objeto, condição, prazo e intensidade do original.
@@ -140,7 +148,10 @@ Estados editoriais: `draft`, `in_review`, `approved`, `rejected`. Apenas `approv
 - `GET /api/plans/{plan_id}/pages/{page}`
 - `GET /api/health`
 
-`/api/compare` exige de 2 a 4 candidatos, retorna temas em ordem editorial e inclui células ausentes explicitamente; ausência de proposta não pode ser confundida com falha de processamento. Respostas públicas usam cache e ETag por versão publicada.
+`/api/compare` exige de 2 a 4 candidatos e retorna temas em ordem editorial. Cada célula é
+uma lista com zero, um ou muitos compromissos atômicos: uma página e um mesmo tema podem
+conter várias ações independentes. Ausência de proposta não pode ser confundida com falha
+de processamento.
 
 ### Painel editorial
 
@@ -180,7 +191,8 @@ Referências aprovadas: `docs/design/comparador-desktop.png` e `docs/design/comp
 - Aplicar limite de tamanho, timeout, retry com backoff e concorrência baixa em TSE e LLM.
 - Logs são estruturados, sem chaves, senha, conteúdo integral de prompts ou dados pessoais desnecessários.
 - Backup local consiste em banco SQLite, diretório versionado de documentos e manifestos de hash.
-- O MVP é local; deploy, domínio, analytics e produção exigem decisão separada.
+- A imagem de produção reúne SPA e API em um serviço; banco, fotos e PDFs ficam em volume
+  persistente separado e nunca entram no Git ou na imagem.
 
 ## 7. Testes e aceite
 
@@ -216,4 +228,3 @@ Referências aprovadas: `docs/design/comparador-desktop.png` e `docs/design/comp
 3. Pelo menos um plano completo passa por extração, Gemini, validação e revisão.
 4. Conteúdo aprovado aparece no comparador desktop e mobile com fonte verificável.
 5. `just check` passa sem depender de rede ou da chave real; smoke tests externos são separados e opt-in.
-

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.taxonomy import AREA_SLUGS
 
 Specificity = Literal["detailed", "general_mention", "principle"]
+TemporalBasis = Literal["future", "ongoing", "past_only", "unclear"]
 
 
 class ExtractedCommitment(BaseModel):
@@ -19,7 +20,9 @@ class ExtractedCommitment(BaseModel):
     source_page_start: int = Field(ge=1)
     source_page_end: int = Field(ge=1)
     specificity: Specificity
-    explicit_actions: list[str] = Field(default_factory=list)
+    temporal_basis: TemporalBasis
+    temporal_signal: str
+    explicit_actions: list[str] = Field(min_length=1, max_length=1)
     explicit_targets: list[str] = Field(default_factory=list)
     explicit_deadlines: list[str] = Field(default_factory=list)
     explicit_costs: list[str] = Field(default_factory=list)
@@ -43,7 +46,7 @@ class ExtractedCommitment(BaseModel):
 
 
 class ExtractionBatch(BaseModel):
-    commitments: list[ExtractedCommitment] = Field(max_length=512)
+    commitments: list[ExtractedCommitment] = Field(max_length=4096)
 
 
 class ExtractionRequest(BaseModel):
@@ -101,9 +104,24 @@ class TopicAlignmentItem(BaseModel):
     plain_language: str
 
 
+class CanonicalTopic(BaseModel):
+    slug: str
+    label: str
+
+
+class TopicCatalogRequest(BaseModel):
+    area: str
+    items: list[TopicAlignmentItem]
+
+
+class TopicCatalog(BaseModel):
+    topics: list[CanonicalTopic] = Field(min_length=1, max_length=24)
+
+
 class TopicAlignmentRequest(BaseModel):
     area: str
     items: list[TopicAlignmentItem]
+    canonical_topics: list[CanonicalTopic] = Field(min_length=1)
 
 
 class TopicAlignment(BaseModel):

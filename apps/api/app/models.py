@@ -111,6 +111,11 @@ class Commitment(Base):
     citation_valid: Mapped[bool] = mapped_column(Boolean, default=False)
     editorial_state: Mapped[str] = mapped_column(String(32), default="draft", index=True)
     equivalent_group: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    extraction_version: Mapped[str] = mapped_column(
+        String(80),
+        default="legacy",
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
     plan: Mapped[GovernmentPlan] = relationship(back_populates="commitments")

@@ -41,8 +41,8 @@ async function mockApi(page: Page) {
       layer,
       candidates,
       rows: [
-        { topic_id: 'topic-1', topic_slug: 'projeto', topic_label: 'Projeto de país e princípios', cells: { lula: cell('lula', layer), renan: cell('renan', layer), hertz: cell('hertz', layer) } },
-        { topic_id: 'topic-2', topic_slug: 'democracia', topic_label: 'Democracia e participação', cells: { lula: cell('lula', layer), hertz: cell('hertz', layer) } },
+        { topic_id: 'topic-1', topic_slug: 'projeto', topic_label: 'Projeto de país e princípios', cells: { lula: [cell('lula', layer)], renan: [cell('renan', layer)], hertz: [cell('hertz', layer)] } },
+        { topic_id: 'topic-2', topic_slug: 'democracia', topic_label: 'Democracia e participação', cells: { lula: [cell('lula', layer)], hertz: [cell('hertz', layer)] } },
       ],
     } })
   })

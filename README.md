@@ -63,6 +63,13 @@ just parse-plans
 # Faz uma prévia exaustiva de uma candidatura sem alterar o conteúdo publicado
 just preview-plan --candidate LULA
 
+# Gera prévias retomáveis dos dez planos, sem alterar o comparador público
+just preview-all
+
+# Importa os checkpoints, alinha temas e troca a versão pública atomicamente
+just parse-plans
+just release-extraction
+
 # Tenta corrigir citações que não foram encontradas literalmente
 just repair-citations
 
@@ -71,10 +78,14 @@ just align-topics
 ```
 
 O parser trabalha em lotes de páginas focais, com páginas vizinhas apenas como contexto,
-e aceita zero, um ou muitos compromissos atômicos por página. Ele usa OCR como fallback,
-registra hashes e auditoria e deixa resultados novos em `draft`. Citações inexistentes ou
-páginas inválidas não podem ser aprovadas. O comando `preview-plan` grava a comparação
-entre a extração publicada e a nova extração em `data/previews/`, sem modificar o banco.
+e aceita zero, um ou muitos compromissos atômicos por página. Checkpoints versionados em
+`data/checkpoints/` permitem retomar uma execução interrompida. O contrato classifica base
+temporal e especificidade; a consolidação aceita somente compromissos futuros ou em
+continuidade, com ação operacional detalhada. Ele usa OCR como fallback, registra hashes e
+auditoria e deixa resultados novos em revisão. Citações inexistentes ou páginas inválidas
+não podem ser aprovadas. As prévias ficam em `data/previews/` sem modificar a versão pública.
+`release-extraction` só troca a geração aprovada se todos os planos tiverem itens válidos e
+todos os temas tiverem sido alinhados.
 
 Para uma avaliação local inicial dos itens cuja citação já foi validada:
 
@@ -105,6 +116,24 @@ Outro provedor pode ser adicionado como novo adaptador sem mudar o banco, o pipe
 - A fonte oficial é preservada e pode ser aberta diretamente na página citada.
 
 Os arquivos locais ficam em `data/`. Para backup, copie o banco SQLite e os diretórios de documentos e mídia juntos.
+
+## Contêiner e Railway
+
+O `Dockerfile` gera um único serviço: compila o React e o FastAPI serve a SPA, a API,
+as fotos e os PDFs. Em produção, configure um volume persistente montado em `/data` e:
+
+```dotenv
+APP_ENV=production
+DATA_DIR=/data
+DATABASE_URL=sqlite:////data/na-real.db
+ADMIN_PASSWORD=uma-senha-forte
+SESSION_SECRET=um-segredo-aleatorio-longo
+```
+
+O entrypoint aplica as migrações e, quando existir `/data/seed-data.tar.gz` mais novo,
+extrai esse pacote antes de iniciar a API. Assim banco, fotos e PDFs podem ser enviados ao
+volume sem entrar na imagem ou no Git. `railway.json` configura build pelo Dockerfile,
+health check em `/api/health` e reinício em caso de falha.
 
 ## Comandos úteis
 
