@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useTransition } from 'react'
 import { BookOpenText, Check, Filter, ListFilter, Plus, ShieldCheck, X } from 'lucide-react'
 import { api, type Area, type Candidate, type Comparison, type Layer } from './api'
 import Admin from './Admin'
+import HowItWorks from './HowItWorks'
 import { AreaIcon } from './components/Icons'
 import { CandidatePhoto } from './components/CandidatePhoto'
 import { ComparisonTable } from './components/ComparisonTable'
@@ -70,4 +71,8 @@ function Comparator() {
   </main></div>
 }
 
-export default function App() { return window.location.pathname === '/admin' ? <Admin /> : <Comparator /> }
+export default function App() {
+  if (window.location.pathname === '/admin') return <Admin />
+  if (window.location.pathname === '/como-funciona') return <HowItWorks />
+  return <Comparator />
+}

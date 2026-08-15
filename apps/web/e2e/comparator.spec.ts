@@ -55,6 +55,17 @@ test.beforeEach(async ({ page }) => {
   await mockApi(page)
 })
 
+test('explica a metodologia e apresenta autoria e contato', async ({ page }) => {
+  await page.goto('/como-funciona')
+
+  await expect(page.getByRole('heading', { name: 'Do PDF oficial à comparação — sem esconder o caminho.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'O que a IA faz — e o que ela não faz' })).toBeVisible()
+  await expect(page.getByText('os dez planos foram liberados em lote')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Pedro Markun' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'pedro@markun.com.br' })).toHaveAttribute('href', 'mailto:pedro@markun.com.br')
+  await expect(page.locator('.site-header nav a[href="/como-funciona"]')).toHaveClass(/active/)
+})
+
 test('abre com Lula, Flávio, um terceiro candidato e linguagem simples', async ({ page }) => {
   await page.goto('/comparar')
 

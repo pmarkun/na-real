@@ -10,5 +10,12 @@ describe('Na Real', () => {
     render(<App />)
     expect(screen.getByRole('heading', { name: 'Entenda os planos. Compare na real.' })).toBeInTheDocument()
   })
-})
 
+  it('renders the static methodology page', () => {
+    window.history.replaceState({}, '', '/como-funciona')
+    render(<App />)
+    expect(screen.getByRole('heading', { name: 'Do PDF oficial à comparação — sem esconder o caminho.' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Pedro Markun' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'pedro@markun.com.br' })).toHaveAttribute('href', 'mailto:pedro@markun.com.br')
+  })
+})
