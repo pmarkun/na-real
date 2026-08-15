@@ -4,6 +4,8 @@ const candidates = [
   { id: 'lula', external_id: '13', ballot_number: '13', name: 'LULA', full_name: 'LUIZ INÁCIO LULA DA SILVA', party: 'PT', registration_status: '#NE', photo_url: null, has_plan: true, plan_id: 'plan-lula' },
   { id: 'renan', external_id: '14', ballot_number: '14', name: 'RENAN SANTOS', full_name: 'RENAN SANTOS', party: 'MISSÃO', registration_status: '#NE', photo_url: null, has_plan: true, plan_id: 'plan-renan' },
   { id: 'hertz', external_id: '16', ballot_number: '16', name: 'HERTZ DIAS', full_name: 'HERTZ DIAS', party: 'PSTU', registration_status: '#NE', photo_url: null, has_plan: true, plan_id: 'plan-hertz' },
+  { id: 'flavio', external_id: '22', ballot_number: '22', name: 'FLAVIO BOLSONARO', full_name: 'FLAVIO BOLSONARO', party: 'PL', registration_status: '#NE', photo_url: null, has_plan: true, plan_id: 'plan-flavio' },
+  { id: 'zema', external_id: '30', ballot_number: '30', name: 'ZEMA', full_name: 'ROMEU ZEMA NETO', party: 'NOVO', registration_status: '#NE', photo_url: null, has_plan: true, plan_id: 'plan-zema' },
 ]
 
 const areas = [
@@ -36,10 +38,11 @@ async function mockApi(page: Page) {
     const url = new URL(route.request().url())
     const layer = url.searchParams.get('layer') ?? 'plain'
     const area = url.searchParams.get('area') ?? 'visao_geral'
+    const selectedCandidates = url.searchParams.getAll('candidate_ids').map((id) => candidates.find((candidate) => candidate.id === id)).filter(Boolean)
     route.fulfill({ json: {
       area,
       layer,
-      candidates,
+      candidates: selectedCandidates,
       rows: [
         { topic_id: 'topic-1', topic_slug: 'projeto', topic_label: 'Projeto de país e princípios', cells: { lula: [cell('lula', layer)], renan: [cell('renan', layer)], hertz: [cell('hertz', layer)] } },
         { topic_id: 'topic-2', topic_slug: 'democracia', topic_label: 'Democracia e participação', cells: { lula: [cell('lula', layer)], hertz: [cell('hertz', layer)] } },
@@ -50,6 +53,19 @@ async function mockApi(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await mockApi(page)
+})
+
+test('abre com Lula, Flávio, um terceiro candidato e linguagem simples', async ({ page }) => {
+  await page.goto('/comparar')
+
+  const selected = page.locator('.selected-candidate')
+  await expect(selected).toHaveCount(3)
+  await expect(selected.filter({ hasText: 'LULA' })).toHaveCount(1)
+  await expect(selected.filter({ hasText: 'FLAVIO BOLSONARO' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Economia' })).toHaveClass(/active/)
+  await expect(page.getByRole('button', { name: 'Visão geral' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Linguagem simples' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page).toHaveURL(/camada=plain/)
 })
 
 test('restaura estado, troca camada e filtra tópicos', async ({ page }) => {

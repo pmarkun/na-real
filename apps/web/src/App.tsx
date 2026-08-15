@@ -6,15 +6,17 @@ import { AreaIcon } from './components/Icons'
 import { CandidatePhoto } from './components/CandidatePhoto'
 import { ComparisonTable } from './components/ComparisonTable'
 import { SiteHeader } from './components/SiteHeader'
+import { pickInitialCandidateIds } from './candidateSelection'
 
 const layerLabels: Record<Layer, string> = { plain: 'Linguagem simples', faithful: 'Resumo fiel', original: 'Texto original' }
 const query = () => new URLSearchParams(window.location.search)
+const visibleArea = (area: string | null) => area && area !== 'visao_geral' ? area : 'economia'
 
 function Comparator() {
   const [candidates, setCandidates] = useState<Candidate[]>([])
   const [areas, setAreas] = useState<Area[]>([])
   const [selectedIds, setSelectedIds] = useState<string[]>(() => query().get('candidatos')?.split(',').filter(Boolean) ?? [])
-  const [area, setArea] = useState(query().get('area') ?? 'visao_geral')
+  const [area, setArea] = useState(visibleArea(query().get('area')))
   const [layer, setLayer] = useState<Layer>((query().get('camada') as Layer) ?? 'plain')
   const [differences, setDifferences] = useState(query().get('diferencas') === '1')
   const [topic, setTopic] = useState(query().get('topico') ?? 'all')
@@ -25,8 +27,8 @@ function Comparator() {
 
   useEffect(() => {
     Promise.all([api.candidates(), api.areas()]).then(([candidateData, areaData]) => {
-      setCandidates(candidateData); setAreas(areaData)
-      setSelectedIds((current) => current.length >= 2 ? current : candidateData.filter((item) => item.has_plan).slice(0, 3).map((item) => item.id))
+      setCandidates(candidateData); setAreas(areaData.filter((item) => item.slug !== 'visao_geral'))
+      setSelectedIds((current) => current.length >= 2 ? current : pickInitialCandidateIds(candidateData))
     }).catch((reason: Error) => setError(reason.message))
   }, [])
 
