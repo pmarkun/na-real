@@ -6,6 +6,7 @@ import {
   FileCheck2,
   FileSearch,
   FileText,
+  Github,
   Mail,
   MessageSquareText,
   ScanText,
@@ -55,7 +56,6 @@ export default function HowItWorks() {
             <p>{text}</p>
           </li>)}
         </ol>
-        <p className="method-disclosure"><ShieldCheck aria-hidden="true" /><span><strong>Sobre esta primeira publicação:</strong> os dez planos foram liberados em lote depois das validações automáticas de estrutura e citação. O painel registra e permite revisão humana item a item, que ainda não foi concluída integralmente.</span></p>
       </section>
 
       <section className="evidence-section">
@@ -78,7 +78,10 @@ export default function HowItWorks() {
       <section className="about-maker">
         <div className="maker-mark" aria-hidden="true">PM</div>
         <div><span>Quem fez</span><h2>Pedro Markun</h2><p>Em 2024, foi candidato a vereador em São Paulo numa candidatura híbrida com a Lex, uma inteligência artificial legislativa criada por ele para apoiar participação cidadã, formulação de políticas públicas e fiscalização.</p></div>
-        <a href="mailto:pedro@markun.com.br"><Mail aria-hidden="true" />pedro@markun.com.br</a>
+        <div className="maker-links">
+          <a href="mailto:pedro@markun.com.br"><Mail aria-hidden="true" />pedro@markun.com.br</a>
+          <a className="github-badge" href="https://github.com/pmarkun/na-real" target="_blank" rel="noreferrer"><Github aria-hidden="true" />Fork me on GitHub</a>
+        </div>
       </section>
 
       <section className="method-cta"><h2>Agora compare por conta própria.</h2><a className="button primary" href="/comparar">Ir para o comparador <ArrowRight /></a><p><ShieldCheck />A fonte oficial está sempre a um clique.</p></section>

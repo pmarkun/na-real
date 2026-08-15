@@ -62,9 +62,11 @@ test('explica a metodologia e apresenta autoria e contato', async ({ page }) => 
   await expect(page.getByText('ATENÇÃO: A extração pode errar')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'O que a IA faz — e o que ela não faz' })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Limites que a gente assume' })).toHaveCount(0)
-  await expect(page.getByText('os dez planos foram liberados em lote')).toBeVisible()
+  await expect(page.getByText('os dez planos foram liberados em lote')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Pedro Markun' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'pedro@markun.com.br' })).toHaveAttribute('href', 'mailto:pedro@markun.com.br')
+  await expect(page.getByRole('link', { name: 'Fork me on GitHub' })).toHaveAttribute('href', 'https://github.com/pmarkun/na-real')
+  await expect(page.getByRole('link', { name: 'Revisar' })).toHaveCount(0)
   await expect(page.locator('.site-header nav a[href="/como-funciona"]')).toHaveClass(/active/)
 })
 
