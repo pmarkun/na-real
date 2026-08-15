@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     tse_election_year: int = 2026
     tse_scope: str = "BR"
     request_timeout_seconds: float = Field(default=300.0, ge=5.0, le=600.0)
+    extraction_pages_per_batch: int = Field(default=6, ge=1, le=12)
+    extraction_context_pages: int = Field(default=1, ge=0, le=2)
 
     @field_validator("admin_password", "session_secret", mode="before")
     @classmethod

@@ -43,7 +43,7 @@ class ExtractedCommitment(BaseModel):
 
 
 class ExtractionBatch(BaseModel):
-    commitments: list[ExtractedCommitment] = Field(max_length=48)
+    commitments: list[ExtractedCommitment] = Field(max_length=512)
 
 
 class ExtractionRequest(BaseModel):
@@ -51,6 +51,17 @@ class ExtractionRequest(BaseModel):
     candidate_name: str
     pages_text: str
     input_hash: str
+    focal_page_start: int = Field(default=1, ge=1)
+    focal_page_end: int = Field(default=1, ge=1)
+
+    @field_validator("focal_page_end")
+    @classmethod
+    def valid_focal_page_range(cls, value: int, info: object) -> int:
+        data = getattr(info, "data", {})
+        start = data.get("focal_page_start")
+        if start and value < start:
+            raise ValueError("focal_page_end deve ser >= focal_page_start")
+        return value
 
 
 class ExtractionResult(BaseModel):

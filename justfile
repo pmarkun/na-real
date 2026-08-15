@@ -16,6 +16,9 @@ sync-tse:
 parse-plans *ARGS:
     uv run --project apps/api na-real parse-plans {{ARGS}}
 
+preview-plan *ARGS:
+    uv run --project apps/api na-real preview-plan {{ARGS}}
+
 approve-valid:
     uv run --project apps/api na-real approve-valid
 

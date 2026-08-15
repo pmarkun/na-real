@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+from typing import Any
 
 import httpx
 
@@ -16,7 +18,7 @@ from app.schemas import (
 )
 from app.taxonomy import AREAS
 
-PROMPT_VERSION = "2026-08-15.v1"
+PROMPT_VERSION = "2026-08-15.v2-exhaustive"
 
 
 def response_schema() -> dict[str, object]:
@@ -39,13 +41,13 @@ def response_schema() -> dict[str, object]:
                         "source_page_end": {"type": "integer"},
                         "specificity": {
                             "type": "string",
-                            "enum": ["detailed", "general_mention", "principle"],
+                            "enum": ["detailed"],
                         },
                         "explicit_actions": string_array,
                         "explicit_targets": string_array,
                         "explicit_deadlines": string_array,
                         "explicit_costs": string_array,
-                        "confidence": {"type": "number"},
+                        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
                     },
                     "required": [
                         "area",
@@ -74,9 +76,14 @@ def build_prompt(request: ExtractionRequest) -> str:
     area_lines = "\n".join(f"- {a['slug']}: {a['label']}" for a in AREAS)
     return f"""Você é um extrator editorial neutro de planos de governo brasileiros.
 
-Analise o plano oficial de {request.candidate_name}.
-Extraia de 1 a 2 compromissos centrais por área quando existirem,
-com no máximo 18 itens no total. Não preencha áreas sem conteúdo.
+Analise as páginas focais {request.focal_page_start} a {request.focal_page_end}
+do plano oficial de {request.candidate_name}. As páginas vizinhas, quando incluídas,
+servem apenas como contexto. Extraia somente compromissos cujo trecho de sustentação
+começa em uma página focal.
+
+Retorne TODOS os compromissos concretos e objetivos encontrados nas páginas focais.
+Uma página pode conter zero, um ou muitos compromissos. Não limite itens por página,
+área ou plano e não escolha apenas os mais representativos.
 
 Áreas permitidas:
 {area_lines}
@@ -92,10 +99,15 @@ sem reticências adicionadas, ter no máximo duas frases ou 600 caracteres
 e ficar nas páginas indicadas.
 6. Use o número exibido em [PÁGINA N].
 7. Use slug snake_case curto em "suggested_topic" e um rótulo humano em "topic_label".
-8. Use "detailed" quando houver ação ou instrumento concreto;
-"general_mention" para intenção genérica; "principle" para valor/diretriz.
+8. Inclua somente itens "detailed": deve existir ação proposta, instrumento,
+meta, obrigação, criação, ampliação, redução, regulamentação, revogação,
+investimento ou alocação objetiva. Diagnóstico, crítica, histórico, conquista passada,
+valor abstrato ou intenção sem ação verificável não são compromissos deste lote.
 9. Listas explícitas só podem repetir informação presente no trecho; use [] quando ausente.
-10. Prefira compromissos concretos e representativos. Evite duplicatas e texto puramente biográfico.
+10. Cada item deve ser atômico. Se uma frase ou parágrafo prometer três ações independentes,
+retorne três itens, cada um com a menor citação contínua que o sustente.
+11. Não duplique a mesma ação porque ela aparece como contexto em outra página.
+12. Se não houver compromisso concreto nas páginas focais, retorne {{"commitments": []}}.
 
 PLANO POR PÁGINA:
 {request.pages_text}
@@ -109,10 +121,6 @@ class GeminiProvider:
         self.settings = settings
 
     async def extract(self, request: ExtractionRequest) -> ExtractionResult:
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.settings.llm_model}:generateContent"
-        )
         payload = {
             "contents": [{"role": "user", "parts": [{"text": build_prompt(request)}]}],
             "generationConfig": {
@@ -123,17 +131,7 @@ class GeminiProvider:
                 "thinkingConfig": {"thinkingBudget": 2048},
             },
         }
-        timeout = httpx.Timeout(self.settings.request_timeout_seconds, connect=20.0)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(
-                url,
-                headers={"x-goog-api-key": self.settings.gemini_api_key},
-                json=payload,
-            )
-            if not response.is_success:
-                detail = response.text[:1000].replace(self.settings.gemini_api_key, "[REDACTED]")
-                raise RuntimeError(f"Gemini HTTP {response.status_code}: {detail}")
-            data = response.json()
+        data = await self._request_json(payload)
         usage = data.get("usageMetadata", {})
         try:
             candidate = data["candidates"][0]
@@ -242,10 +240,6 @@ Use slug snake_case curto e rótulo claro em português. Retorne cada ID exatame
         schema: dict[str, object],
         max_output_tokens: int,
     ) -> dict[str, object]:
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.settings.llm_model}:generateContent"
-        )
         payload = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -256,17 +250,7 @@ Use slug snake_case curto e rótulo claro em português. Retorne cada ID exatame
                 "thinkingConfig": {"thinkingBudget": 1024},
             },
         }
-        timeout = httpx.Timeout(self.settings.request_timeout_seconds, connect=20.0)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(
-                url,
-                headers={"x-goog-api-key": self.settings.gemini_api_key},
-                json=payload,
-            )
-            if not response.is_success:
-                detail = response.text[:1000].replace(self.settings.gemini_api_key, "[REDACTED]")
-                raise RuntimeError(f"Gemini HTTP {response.status_code}: {detail}")
-            data = response.json()
+        data = await self._request_json(payload)
         try:
             raw_json = data["candidates"][0]["content"]["parts"][0]["text"]
             parsed = json.loads(raw_json)
@@ -276,3 +260,35 @@ Use slug snake_case curto e rótulo claro em português. Retorne cada ID exatame
         if not isinstance(parsed, dict):
             raise ValueError("Resposta de reparo não é um objeto JSON")
         return parsed
+
+    async def _request_json(self, payload: dict[str, Any]) -> dict[str, Any]:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.settings.llm_model}:generateContent"
+        )
+        timeout = httpx.Timeout(self.settings.request_timeout_seconds, connect=20.0)
+        for attempt in range(5):
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(
+                    url,
+                    headers={"x-goog-api-key": self.settings.gemini_api_key},
+                    json=payload,
+                )
+            if response.is_success:
+                data = response.json()
+                if not isinstance(data, dict):
+                    raise ValueError("Resposta Gemini não é um objeto JSON")
+                return data
+            if response.status_code not in {429, 500, 502, 503, 504} or attempt == 4:
+                detail = response.text[:1000].replace(
+                    self.settings.gemini_api_key,
+                    "[REDACTED]",
+                )
+                raise RuntimeError(f"Gemini HTTP {response.status_code}: {detail}")
+            retry_after = response.headers.get("retry-after", "")
+            try:
+                delay = float(retry_after)
+            except ValueError:
+                delay = float(2**attempt)
+            await asyncio.sleep(min(max(delay, 1.0), 20.0))
+        raise RuntimeError("Gemini indisponível após novas tentativas")

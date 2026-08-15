@@ -60,6 +60,9 @@ just sync-tse
 # Extrai os PDFs pendentes e gera compromissos estruturados
 just parse-plans
 
+# Faz uma prévia exaustiva de uma candidatura sem alterar o conteúdo publicado
+just preview-plan --candidate LULA
+
 # Tenta corrigir citações que não foram encontradas literalmente
 just repair-citations
 
@@ -67,7 +70,11 @@ just repair-citations
 just align-topics
 ```
 
-O parser trabalha por página, usa OCR como fallback, registra hashes e auditoria e deixa resultados novos em `draft`. Citações inexistentes ou páginas inválidas não podem ser aprovadas.
+O parser trabalha em lotes de páginas focais, com páginas vizinhas apenas como contexto,
+e aceita zero, um ou muitos compromissos atômicos por página. Ele usa OCR como fallback,
+registra hashes e auditoria e deixa resultados novos em `draft`. Citações inexistentes ou
+páginas inválidas não podem ser aprovadas. O comando `preview-plan` grava a comparação
+entre a extração publicada e a nova extração em `data/previews/`, sem modificar o banco.
 
 Para uma avaliação local inicial dos itens cuja citação já foi validada:
 

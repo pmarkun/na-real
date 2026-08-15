@@ -10,7 +10,7 @@ from sqlalchemy import select
 from alembic import command
 from app.config import get_settings
 from app.db import SessionLocal
-from app.models import AuditEvent, Commitment, Review
+from app.models import AuditEvent, Candidate, Commitment, GovernmentPlan, Review
 from app.providers.registry import get_provider
 from app.schemas import ExtractionRequest
 from app.services.extraction import citation_is_valid, page_texts
@@ -18,6 +18,7 @@ from app.services.pipeline import (
     align_topics as align_topics_service,
 )
 from app.services.pipeline import (
+    preview_plan_extraction,
     process_pending,
     repair_invalid_citations,
     stats,
@@ -50,6 +51,26 @@ def parse_plans(limit: int | None = typer.Option(default=None, min=1)) -> None:
     with SessionLocal() as session:
         result = asyncio.run(process_pending(session, get_settings(), limit))
         result.update(stats(session))
+    typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@cli.command("preview-plan")
+def preview_plan(candidate: str = typer.Option(default="LULA", help="Nome de urna exato")) -> None:
+    """Extrai um plano em lotes sem alterar o conteúdo publicado."""
+    ensure_database()
+    with SessionLocal() as session:
+        selected = session.scalar(select(Candidate).where(Candidate.ballot_name == candidate))
+        if selected is None:
+            raise typer.BadParameter(f"Candidatura não encontrada: {candidate}")
+        plan = session.scalar(
+            select(GovernmentPlan).where(
+                GovernmentPlan.candidate_id == selected.id,
+                GovernmentPlan.current.is_(True),
+            )
+        )
+        if plan is None:
+            raise typer.BadParameter(f"Plano atual não encontrado para: {candidate}")
+        result = asyncio.run(preview_plan_extraction(session, get_settings(), plan))
     typer.echo(json.dumps(result, ensure_ascii=False))
 
 
@@ -161,6 +182,8 @@ def smoke_gemini() -> None:
             "[PÁGINA 1]\nO governo ampliará a atenção básica do SUS por meio da abertura "
             "de novas unidades de saúde."
         ),
+        focal_page_start=1,
+        focal_page_end=1,
     )
     result = asyncio.run(provider.extract(request))
     typer.echo(json.dumps({"commitments": len(result.batch.commitments)}, ensure_ascii=False))

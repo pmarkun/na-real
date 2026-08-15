@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import time
+from collections import Counter
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, select
@@ -17,16 +18,224 @@ from app.providers.registry import get_provider
 from app.schemas import (
     CitationRepairItem,
     CitationRepairRequest,
+    ExtractionBatch,
     ExtractionRequest,
+    ExtractionResult,
     TopicAlignmentItem,
     TopicAlignmentRequest,
 )
-from app.services.extraction import citation_is_valid, extract_pdf, page_texts, text_sha256
+from app.services.extraction import (
+    citation_is_valid,
+    extract_pdf,
+    normalize_text,
+    page_texts,
+    text_sha256,
+)
 
 
 def clean_slug(value: str) -> str:
     value = re.sub(r"[^a-z0-9_]+", "_", value.lower()).strip("_")
     return value[:120] or "tema_sem_nome"
+
+
+def extraction_windows(
+    pages: dict[int, str],
+    pages_per_batch: int,
+    context_pages: int,
+) -> list[tuple[int, int, str]]:
+    """Monta lotes de páginas focais com vizinhas apenas para contexto."""
+    page_numbers = sorted(pages)
+    windows: list[tuple[int, int, str]] = []
+    for offset in range(0, len(page_numbers), pages_per_batch):
+        focal = page_numbers[offset : offset + pages_per_batch]
+        if not focal or not any(pages[number].strip() for number in focal):
+            continue
+        start = focal[0]
+        end = focal[-1]
+        context_start = max(page_numbers[0], start - context_pages)
+        context_end = min(page_numbers[-1], end + context_pages)
+        text = "\n\n".join(
+            f"[PÁGINA {number}]\n{pages[number]}"
+            for number in range(context_start, context_end + 1)
+            if number in pages
+        )
+        windows.append((start, end, text))
+    return windows
+
+
+async def extract_plan_pages(
+    provider: LlmProvider,
+    *,
+    plan_id: str,
+    candidate_name: str,
+    combined_text: str,
+    input_hash: str,
+    pages_per_batch: int,
+    context_pages: int,
+) -> ExtractionResult:
+    """Extrai todos os compromissos concretos em lotes e consolida duplicatas exatas."""
+    pages = page_texts(combined_text)
+    commitments = []
+    raw_batches: list[dict[str, object]] = []
+    input_tokens = 0
+    output_tokens = 0
+    has_input_usage = False
+    has_output_usage = False
+    seen: set[tuple[int, int, str, str]] = set()
+    for focal_start, focal_end, window_text in extraction_windows(
+        pages,
+        pages_per_batch,
+        context_pages,
+    ):
+        result = await provider.extract(
+            ExtractionRequest(
+                plan_id=plan_id,
+                candidate_name=candidate_name,
+                pages_text=window_text,
+                input_hash=input_hash,
+                focal_page_start=focal_start,
+                focal_page_end=focal_end,
+            )
+        )
+        if result.input_tokens is not None:
+            input_tokens += result.input_tokens
+            has_input_usage = True
+        if result.output_tokens is not None:
+            output_tokens += result.output_tokens
+            has_output_usage = True
+        accepted_in_batch = 0
+        for item in result.batch.commitments:
+            if not focal_start <= item.source_page_start <= focal_end:
+                continue
+            fingerprint = (
+                item.source_page_start,
+                item.source_page_end,
+                normalize_text(item.source_excerpt),
+                normalize_text(item.faithful_summary),
+            )
+            if fingerprint in seen:
+                continue
+            seen.add(fingerprint)
+            commitments.append(item)
+            accepted_in_batch += 1
+        raw_batches.append(
+            {
+                "focal_page_start": focal_start,
+                "focal_page_end": focal_end,
+                "returned": len(result.batch.commitments),
+                "accepted": accepted_in_batch,
+            }
+        )
+    batch = ExtractionBatch(commitments=commitments)
+    raw_json = json.dumps(
+        {
+            "batches": raw_batches,
+            "commitments": [item.model_dump() for item in commitments],
+        },
+        ensure_ascii=False,
+    )
+    return ExtractionResult(
+        batch=batch,
+        input_tokens=input_tokens if has_input_usage else None,
+        output_tokens=output_tokens if has_output_usage else None,
+        raw_json=raw_json,
+    )
+
+
+async def preview_plan_extraction(
+    session: Session,
+    settings: Settings,
+    plan: GovernmentPlan,
+) -> dict[str, object]:
+    """Executa a extração exaustiva sem alterar compromissos publicados."""
+    candidate = session.get(Candidate, plan.candidate_id)
+    if candidate is None or not plan.extracted_text_path:
+        raise ValueError("Plano ainda não possui texto extraído")
+    combined = (settings.data_dir / plan.extracted_text_path).read_text(encoding="utf-8")
+    input_hash = text_sha256(combined + PROMPT_VERSION)
+    result = await extract_plan_pages(
+        get_provider(settings),
+        plan_id=plan.id,
+        candidate_name=candidate.ballot_name,
+        combined_text=combined,
+        input_hash=input_hash,
+        pages_per_batch=settings.extraction_pages_per_batch,
+        context_pages=settings.extraction_context_pages,
+    )
+    pages = page_texts(combined)
+    preview_items: list[dict[str, object]] = []
+    valid_count = 0
+    area_counts: Counter[str] = Counter()
+    for item in result.batch.commitments:
+        valid = citation_is_valid(
+            item.source_excerpt,
+            item.source_page_start,
+            item.source_page_end,
+            pages,
+        )
+        valid_count += int(valid)
+        area_counts[item.area] += 1
+        preview_items.append({**item.model_dump(), "citation_valid": valid})
+
+    baseline = list(
+        session.scalars(
+            select(Commitment).where(Commitment.plan_id == plan.id).order_by(Commitment.created_at)
+        ).unique()
+    )
+    baseline_items = [
+        {
+            "id": item.id,
+            "area": item.topic.area,
+            "topic": item.topic.label,
+            "plain_language": item.plain_language,
+            "faithful_summary": item.faithful_summary,
+            "source_excerpt": item.source_excerpt,
+            "source_page_start": item.source_page_start,
+            "source_page_end": item.source_page_end,
+            "specificity": item.specificity,
+            "citation_valid": item.citation_valid,
+            "editorial_state": item.editorial_state,
+        }
+        for item in baseline
+    ]
+    raw_metadata = json.loads(result.raw_json)
+    artifact = {
+        "candidate": candidate.ballot_name,
+        "plan_id": plan.id,
+        "prompt_version": PROMPT_VERSION,
+        "input_hash": input_hash,
+        "pages": plan.page_count,
+        "configuration": {
+            "pages_per_batch": settings.extraction_pages_per_batch,
+            "context_pages": settings.extraction_context_pages,
+        },
+        "baseline": {
+            "count": len(baseline_items),
+            "commitments": baseline_items,
+        },
+        "preview": {
+            "count": len(preview_items),
+            "citation_valid": valid_count,
+            "by_area": dict(sorted(area_counts.items())),
+            "input_tokens": result.input_tokens,
+            "output_tokens": result.output_tokens,
+            "batches": raw_metadata["batches"],
+            "commitments": preview_items,
+        },
+    }
+    output_dir = settings.data_dir / "previews"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{plan.id}-{PROMPT_VERSION}.json"
+    output_path.write_text(json.dumps(artifact, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "candidate": candidate.ballot_name,
+        "plan_id": plan.id,
+        "baseline": len(baseline_items),
+        "preview": len(preview_items),
+        "citation_valid": valid_count,
+        "by_area": dict(sorted(area_counts.items())),
+        "output": str(output_path),
+    }
 
 
 async def process_plan(session: Session, settings: Settings, plan: GovernmentPlan) -> int:
@@ -67,13 +276,15 @@ async def process_plan(session: Session, settings: Settings, plan: GovernmentPla
     started = time.monotonic()
     try:
         provider = get_provider(settings)
-        request = ExtractionRequest(
+        result = await extract_plan_pages(
+            provider,
             plan_id=plan.id,
             candidate_name=candidate.ballot_name,
-            pages_text=combined[:900_000],
+            combined_text=combined,
             input_hash=input_hash,
+            pages_per_batch=settings.extraction_pages_per_batch,
+            context_pages=settings.extraction_context_pages,
         )
-        result = await provider.extract(request)
         pages = page_texts(combined)
         session.execute(delete(Commitment).where(Commitment.plan_id == plan.id))
         created = 0
