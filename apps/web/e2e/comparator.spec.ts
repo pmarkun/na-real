@@ -1,0 +1,91 @@
+import { expect, test, type Page } from '@playwright/test'
+
+const candidates = [
+  { id: 'lula', external_id: '13', ballot_number: '13', name: 'LULA', full_name: 'LUIZ INÁCIO LULA DA SILVA', party: 'PT', registration_status: '#NE', photo_url: null, has_plan: true, plan_id: 'plan-lula' },
+  { id: 'renan', external_id: '14', ballot_number: '14', name: 'RENAN SANTOS', full_name: 'RENAN SANTOS', party: 'MISSÃO', registration_status: '#NE', photo_url: null, has_plan: true, plan_id: 'plan-renan' },
+  { id: 'hertz', external_id: '16', ballot_number: '16', name: 'HERTZ DIAS', full_name: 'HERTZ DIAS', party: 'PSTU', registration_status: '#NE', photo_url: null, has_plan: true, plan_id: 'plan-hertz' },
+]
+
+const areas = [
+  { slug: 'visao_geral', label: 'Visão geral', order: 1 },
+  { slug: 'economia', label: 'Economia', order: 2 },
+  { slug: 'saude', label: 'Saúde', order: 3 },
+  { slug: 'educacao', label: 'Educação', order: 4 },
+  { slug: 'seguranca', label: 'Segurança', order: 5 },
+  { slug: 'meio_ambiente', label: 'Meio ambiente', order: 6 },
+]
+
+function cell(candidate: string, layer: string) {
+  return {
+    commitment_id: `${candidate}-commitment`,
+    text: layer === 'original' ? 'Trecho literal do documento oficial.' : layer === 'faithful' ? 'Resumo fiel da proposta.' : 'A proposta explicada em linguagem simples.',
+    plain_language: 'A proposta explicada em linguagem simples.',
+    faithful_summary: 'Resumo fiel da proposta.',
+    source_excerpt: 'Trecho literal do documento oficial.',
+    page: 6,
+    page_end: 6,
+    specificity: 'detailed',
+    plan_id: `plan-${candidate}`,
+  }
+}
+
+async function mockApi(page: Page) {
+  await page.route('**/api/elections/2026/candidates', (route) => route.fulfill({ json: candidates }))
+  await page.route('**/api/areas', (route) => route.fulfill({ json: areas }))
+  await page.route('**/api/compare?**', (route) => {
+    const url = new URL(route.request().url())
+    const layer = url.searchParams.get('layer') ?? 'plain'
+    const area = url.searchParams.get('area') ?? 'visao_geral'
+    route.fulfill({ json: {
+      area,
+      layer,
+      candidates,
+      rows: [
+        { topic_id: 'topic-1', topic_slug: 'projeto', topic_label: 'Projeto de país e princípios', cells: { lula: cell('lula', layer), renan: cell('renan', layer), hertz: cell('hertz', layer) } },
+        { topic_id: 'topic-2', topic_slug: 'democracia', topic_label: 'Democracia e participação', cells: { lula: cell('lula', layer), hertz: cell('hertz', layer) } },
+      ],
+    } })
+  })
+}
+
+test.beforeEach(async ({ page }) => {
+  await mockApi(page)
+})
+
+test('restaura estado, troca camada e filtra tópicos', async ({ page }) => {
+  const consoleErrors: string[] = []
+  page.on('console', (message) => { if (message.type() === 'error') consoleErrors.push(message.text()) })
+  await page.goto('/comparar?candidatos=lula,renan,hertz&area=saude&camada=plain&diferencas=0')
+
+  await expect(page.getByRole('heading', { name: 'Entenda os planos. Compare na real.' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Saúde' })).toHaveClass(/active/)
+  await expect(page.locator('.takeaway:visible').first()).toHaveText('A proposta explicada em linguagem simples.')
+
+  await page.getByRole('button', { name: 'Resumo fiel' }).click()
+  await expect(page.getByRole('button', { name: 'Resumo fiel' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.cell-text:visible').first()).toHaveText('Resumo fiel da proposta.')
+  await expect(page).toHaveURL(/camada=faithful/)
+
+  await page.getByLabel('Filtrar por tópico').selectOption('topic-2')
+  await expect(page.locator('h3:visible', { hasText: 'Democracia e participação' }).first()).toBeVisible()
+  await expect(page.locator('h3:visible', { hasText: 'Projeto de país e princípios' })).toHaveCount(0)
+  await expect(page).toHaveURL(/topico=topic-2/)
+  expect(consoleErrors).toEqual([])
+})
+
+test('mantém comparação horizontal e menu funcional no mobile', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'Fluxo específico do viewport mobile')
+  await page.goto('/comparar?candidatos=lula,renan,hertz&area=visao_geral&camada=plain&diferencas=0')
+
+  const cards = page.locator('.mobile-candidate-card')
+  await expect(cards).toHaveCount(3)
+  const first = await cards.nth(0).boundingBox()
+  const second = await cards.nth(1).boundingBox()
+  expect(first?.width).toBeLessThan(390)
+  expect(second?.x).toBeLessThan(390)
+
+  const menu = page.getByRole('button', { name: 'Abrir menu' })
+  await menu.click()
+  await expect(menu).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('navigation', { name: 'Navegação principal' })).toBeVisible()
+})

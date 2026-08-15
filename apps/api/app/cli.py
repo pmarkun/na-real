@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import asyncio
+import json
+
+import typer
+from alembic.config import Config
+from sqlalchemy import select
+
+from alembic import command
+from app.config import get_settings
+from app.db import SessionLocal
+from app.models import AuditEvent, Commitment, Review
+from app.providers.registry import get_provider
+from app.schemas import ExtractionRequest
+from app.services.extraction import citation_is_valid, page_texts
+from app.services.pipeline import (
+    align_topics as align_topics_service,
+)
+from app.services.pipeline import (
+    process_pending,
+    repair_invalid_citations,
+    stats,
+)
+from app.services.tse import sync_tse as sync_tse_service
+
+cli = typer.Typer(no_args_is_help=True)
+
+
+def ensure_database() -> None:
+    settings = get_settings()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    config = Config("apps/api/alembic.ini")
+    command.upgrade(config, "head")
+
+
+@cli.command("sync-tse")
+def sync_tse_command() -> None:
+    """Sincroniza candidaturas, fotos e planos presidenciais do TSE."""
+    ensure_database()
+    with SessionLocal() as session:
+        result = asyncio.run(sync_tse_service(session, get_settings()))
+    typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@cli.command("parse-plans")
+def parse_plans(limit: int | None = typer.Option(default=None, min=1)) -> None:
+    """Extrai e analisa planos atuais ainda não processados."""
+    ensure_database()
+    with SessionLocal() as session:
+        result = asyncio.run(process_pending(session, get_settings(), limit))
+        result.update(stats(session))
+    typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@cli.command("approve-valid")
+def approve_valid() -> None:
+    """Aprova em lote apenas itens com citação validada, registrando auditoria."""
+    ensure_database()
+    approved = 0
+    with SessionLocal() as session:
+        items = list(
+            session.scalars(
+                select(Commitment).where(
+                    Commitment.citation_valid.is_(True),
+                    Commitment.editorial_state == "in_review",
+                )
+            )
+        )
+        for item in items:
+            item.editorial_state = "approved"
+            session.add(
+                Review(
+                    commitment_id=item.id,
+                    editor="codex-local-review",
+                    decision="approved",
+                    note="Citação literal validada; revisão local inicial.",
+                )
+            )
+            session.add(
+                AuditEvent(
+                    actor="codex-local-review",
+                    action="approve",
+                    entity_type="commitment",
+                    entity_id=item.id,
+                    before_json='{"editorial_state":"in_review"}',
+                    after_json='{"editorial_state":"approved"}',
+                )
+            )
+            approved += 1
+        session.commit()
+    typer.echo(json.dumps({"approved": approved}, ensure_ascii=False))
+
+
+@cli.command("revalidate-citations")
+def revalidate_citations() -> None:
+    """Revalida todas as citações contra o texto extraído da versão do plano."""
+    ensure_database()
+    settings = get_settings()
+    valid = 0
+    invalid = 0
+    with SessionLocal() as session:
+        for item in session.scalars(select(Commitment)):
+            extracted_path = item.plan.extracted_text_path
+            if not extracted_path:
+                item.citation_valid = False
+                invalid += 1
+                continue
+            text = (settings.data_dir / extracted_path).read_text(encoding="utf-8")
+            item.citation_valid = citation_is_valid(
+                item.source_excerpt,
+                item.source_page_start,
+                item.source_page_end,
+                page_texts(text),
+            )
+            if item.citation_valid:
+                if item.editorial_state == "draft":
+                    item.editorial_state = "in_review"
+                valid += 1
+            else:
+                item.editorial_state = "draft"
+                invalid += 1
+        session.commit()
+    typer.echo(json.dumps({"valid": valid, "invalid": invalid}, ensure_ascii=False))
+
+
+@cli.command("repair-citations")
+def repair_citations() -> None:
+    """Tenta substituir paráfrases por citações literais verificáveis."""
+    ensure_database()
+    with SessionLocal() as session:
+        result = asyncio.run(repair_invalid_citations(session, get_settings()))
+    typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@cli.command("align-topics")
+def align_topics_command(area: str | None = None) -> None:
+    """Agrupa propostas equivalentes em temas canônicos por área."""
+    ensure_database()
+    with SessionLocal() as session:
+        result = asyncio.run(align_topics_service(session, get_settings(), only_area=area))
+    typer.echo(json.dumps(result, ensure_ascii=False))
+
+
+@cli.command("stats")
+def show_stats() -> None:
+    ensure_database()
+    with SessionLocal() as session:
+        typer.echo(json.dumps(stats(session), ensure_ascii=False))
+
+
+@cli.command("smoke-gemini")
+def smoke_gemini() -> None:
+    """Valida chave e saída estruturada com uma entrada mínima."""
+    provider = get_provider(get_settings())
+    request = ExtractionRequest(
+        plan_id="smoke",
+        candidate_name="Candidatura de teste",
+        input_hash="smoke",
+        pages_text=(
+            "[PÁGINA 1]\nO governo ampliará a atenção básica do SUS por meio da abertura "
+            "de novas unidades de saúde."
+        ),
+    )
+    result = asyncio.run(provider.extract(request))
+    typer.echo(json.dumps({"commitments": len(result.batch.commitments)}, ensure_ascii=False))
