@@ -104,6 +104,59 @@ test('restaura estado, troca camada e filtra tópicos', async ({ page }) => {
   expect(consoleErrors).toEqual([])
 })
 
+test('fecha o seletor ao adicionar e permite trocar uma candidatura', async ({ page }) => {
+  await page.goto('/comparar?candidatos=lula,renan,hertz&area=economia&camada=plain&diferencas=0')
+
+  const opener = page.getByRole('button', { name: 'Escolher candidatos' })
+  await opener.click()
+  const dialog = page.getByRole('dialog', { name: 'Escolher candidatos' })
+  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Fechar seletor de candidatos' })).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(dialog.getByRole('button', { name: /ZEMA/ })).toBeFocused()
+
+  await dialog.getByRole('button', { name: /ZEMA/ }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  await expect(page.locator('.selected-candidate')).toHaveCount(4)
+  await expect(page).toHaveURL(/candidatos=lula%2Crenan%2Chertz%2Czema/)
+
+  await opener.click()
+  await dialog.getByRole('button', { name: /ZEMA/ }).click()
+  await expect(dialog).toBeVisible()
+  await expect(page.locator('.selected-candidate')).toHaveCount(3)
+  await dialog.getByRole('button', { name: /FLAVIO BOLSONARO/ }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.selected-candidate').filter({ hasText: 'FLAVIO BOLSONARO' })).toHaveCount(1)
+
+  await opener.click()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+})
+
+test('mantém o fechamento acessível do seletor no mobile', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile', 'Fluxo específico do viewport mobile')
+  await page.goto('/comparar?candidatos=lula,renan,hertz&area=economia&camada=plain&diferencas=0')
+
+  await page.getByRole('button', { name: 'Escolher candidatos' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Escolher candidatos' })
+  const close = page.getByRole('button', { name: 'Fechar seletor de candidatos' })
+  await expect(dialog).toBeVisible()
+  await expect(close).toBeVisible()
+  await expect(dialog).toHaveCSS('transform', 'none')
+
+  const dialogBox = await dialog.boundingBox()
+  const closeBox = await close.boundingBox()
+  const viewport = page.viewportSize()
+  expect(dialogBox?.y).toBeGreaterThanOrEqual(20)
+  expect((dialogBox?.y ?? 0) + (dialogBox?.height ?? 0)).toBeLessThanOrEqual(viewport?.height ?? 0)
+  expect(closeBox?.y).toBeGreaterThanOrEqual(dialogBox?.y ?? 0)
+
+  await close.click()
+  await expect(dialog).toHaveCount(0)
+})
+
 test('mantém comparação horizontal e menu funcional no mobile', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile', 'Fluxo específico do viewport mobile')
   await page.goto('/comparar?candidatos=lula,renan,hertz&area=visao_geral&camada=plain&diferencas=0')
