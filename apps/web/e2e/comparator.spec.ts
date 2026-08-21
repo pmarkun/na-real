@@ -15,6 +15,8 @@ const areas = [
   { slug: 'educacao', label: 'Educação', order: 4 },
   { slug: 'seguranca', label: 'Segurança', order: 5 },
   { slug: 'meio_ambiente', label: 'Meio ambiente', order: 6 },
+  { slug: 'cultura', label: 'Cultura', order: 7 },
+  { slug: 'tecnologia', label: 'Tecnologia', order: 8 },
 ]
 
 function cell(candidate: string, layer: string) {
@@ -104,7 +106,7 @@ test('restaura estado, troca camada e filtra tópicos', async ({ page }) => {
   expect(consoleErrors).toEqual([])
 })
 
-test('fecha o seletor ao adicionar e permite trocar uma candidatura', async ({ page }) => {
+test('fecha o seletor ao adicionar e permite trocar uma candidatura', async ({ page }, testInfo) => {
   await page.goto('/comparar?candidatos=lula,renan,hertz&area=economia&camada=plain&diferencas=0')
 
   const opener = page.getByRole('button', { name: 'Escolher candidatos' })
@@ -120,6 +122,11 @@ test('fecha o seletor ao adicionar e permite trocar uma candidatura', async ({ p
   await expect(opener).toBeFocused()
   await expect(page.locator('.selected-candidate')).toHaveCount(4)
   await expect(page).toHaveURL(/candidatos=lula%2Crenan%2Chertz%2Czema/)
+  if (testInfo.project.name === 'mobile') {
+    const viewport = page.viewportSize()
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+    expect(scrollWidth).toBeLessThanOrEqual(viewport?.width ?? 390)
+  }
 
   await opener.click()
   await dialog.getByRole('button', { name: /ZEMA/ }).click()
@@ -157,16 +164,18 @@ test('mantém o fechamento acessível do seletor no mobile', async ({ page }, te
   await expect(dialog).toHaveCount(0)
 })
 
-test('mantém comparação horizontal e menu funcional no mobile', async ({ page }, testInfo) => {
+test('empilha candidaturas por tópico sem cortar conteúdo no mobile', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile', 'Fluxo específico do viewport mobile')
   await page.goto('/comparar?candidatos=lula,renan,hertz&area=visao_geral&camada=plain&diferencas=0')
 
-  const cards = page.locator('.mobile-candidate-card')
-  await expect(cards).toHaveCount(3)
-  const first = await cards.nth(0).boundingBox()
-  const second = await cards.nth(1).boundingBox()
-  expect(first?.width).toBeLessThan(390)
-  expect(second?.x).toBeLessThan(390)
+  await expect(page.getByRole('button', { name: 'Cultura' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Tecnologia' })).toBeVisible()
+  const comparison = page.getByRole('region', { name: 'Comparação por tópico' })
+  await expect(comparison.locator('.mobile-topic-comparison')).toHaveCount(2)
+  await expect(comparison.locator('.mobile-topic-comparison').first().locator('.mobile-proposal')).toHaveCount(3)
+  const viewport = page.viewportSize()
+  const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+  expect(scrollWidth).toBeLessThanOrEqual(viewport?.width ?? 390)
 
   const menu = page.getByRole('button', { name: 'Abrir menu' })
   await menu.click()

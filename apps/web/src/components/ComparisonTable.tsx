@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react'
-import { ArrowRight, BookOpenText, CheckCircle2, CircleHelp, FileText } from 'lucide-react'
+import { BookOpenText, CheckCircle2, FileText } from 'lucide-react'
 import type { Candidate, CompareCell, CompareRow, Layer } from '../api'
 import { CandidatePhoto } from './CandidatePhoto'
 
@@ -36,9 +36,14 @@ export function ComparisonTable({ candidates, rows, layer }: { candidates: Candi
       <div className="candidate-column-headings" style={gridStyle}><span />{candidates.map((candidate, index) => <strong className={`candidate-color-${index}`} key={candidate.id}>{candidate.name} ({candidate.party})</strong>)}</div>
       {rows.map((row, rowIndex) => <article className="comparison-row" style={gridStyle} key={row.topic_id}><h3><TopicIcon index={rowIndex} /><span>{row.topic_label}</span></h3>{candidates.map((candidate) => <div className="comparison-cell" key={candidate.id}><CommitmentList cells={row.cells[candidate.id]} layer={layer} /></div>)}</article>)}
     </section>
-    <section className="comparison-mobile" aria-label="Comparação por candidatura">
-      <div className="mobile-candidate-snap">{candidates.map((candidate, candidateIndex) => <article className={`mobile-candidate-card candidate-color-${candidateIndex}`} key={candidate.id}><header><CandidatePhoto candidate={candidate} size="small" /><strong>{candidate.name} ({candidate.party})</strong><span>{candidateIndex + 1} / {candidates.length}</span></header>{rows.map((row, rowIndex) => <section className="mobile-topic" key={row.topic_id}><h3><TopicIcon index={rowIndex} />{row.topic_label}{rowIndex === 1 ? <button className="glossary" title="Organizar o acesso para atender primeiro quem mais precisa."><CircleHelp /><span>O que é isso?</span></button> : null}</h3><CommitmentList cells={row.cells[candidate.id]} layer={layer} /></section>)}</article>)}</div>
-      <p className="swipe-cue">Deslize para comparar <ArrowRight aria-hidden="true" /></p>
+    <section className="comparison-mobile" aria-label="Comparação por tópico">
+      {rows.map((row, rowIndex) => <article className="mobile-topic-comparison" key={row.topic_id}>
+        <h3><TopicIcon index={rowIndex} /><span>Comparação: {row.topic_label}</span></h3>
+        <div className="mobile-proposal-list">{candidates.map((candidate, candidateIndex) => <section className={`mobile-proposal candidate-color-${candidateIndex}`} key={candidate.id}>
+          <header><CandidatePhoto candidate={candidate} size="small" /><div><strong>{candidate.name}</strong><span>{candidate.party}</span></div></header>
+          <CommitmentList cells={row.cells[candidate.id]} layer={layer} />
+        </section>)}</div>
+      </article>)}
     </section>
   </>
 }
