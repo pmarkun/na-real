@@ -115,6 +115,12 @@ def test_public_compare_hides_unapproved_content_and_keeps_missing_cell(client: 
     assert "Conteúdo que não pode ser público" not in response.text
 
 
+def test_public_areas_include_culture_and_technology(client: TestClient) -> None:
+    areas = {item["slug"]: item["label"] for item in client.get("/api/areas").json()}
+    assert areas["cultura"] == "Cultura"
+    assert areas["tecnologia"] == "Tecnologia"
+
+
 @pytest.mark.parametrize("count", [1, 5])
 def test_compare_requires_two_to_four_candidates(client: TestClient, count: int) -> None:
     params = [("candidate_ids", f"candidate-{index}") for index in range(1, count + 1)]
